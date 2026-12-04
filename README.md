@@ -68,22 +68,21 @@ Empty for now, so /career shows the "send your CV" block only. To add a vacancy,
 
 The hero is a canvas that scrubs through 360 frames while you scroll (700vh section, sticky stage).
 
-- `public/hero/d/000–359.webp`: landscape, 1600×900 (desktop and landscape tablets)
-- `public/hero/m/000–359.webp`: portrait, 900×1600 (phones and portrait tablets). A recomposition, not a crop: the scene sits on top, the enlarged captions below, and an end card at the finish
-- `public/hero/poster-*.jpg`: first and last frames. The last frame is the static image shown when the user prefers reduced motion
+- `public/hero/d/000–359.webp`: the original video frames, 1600×900. The same set serves every screen. On portrait screens (phones, portrait tablets) the frame is shown at full width in the middle, on the video's own background colour, so phones see exactly the same film.
+- `public/hero/poster-d-first.jpg` / `poster-d-last.jpg`: first and last frames. The last frame is the static image shown when the user prefers reduced motion.
 
-To regenerate everything from a new video (needs `npm install`, which brings ffmpeg-static and sharp):
+To regenerate the frames from a new video (needs `npm install`, which brings ffmpeg-static and sharp):
 
 ```bash
 node scripts/extract-frames.mjs path/to/video.mp4
-node scripts/compose-mobile.mjs path/to/video.mp4
+node scripts/patch-endcard.mjs
 ```
 
-Then run `node scripts/patch-endcard.mjs`. It rewrites the first slogan line baked into the video's end card to „თქვენი საიმედო საინჟინრო პარტნიორი“, and it skips frames that are already patched. Then increase `V` in `src/components/HeroSequence.tsx`. Frames are cached as immutable, so without a new `V`, returning visitors would keep seeing the old frames.
+`patch-endcard.mjs` rewrites the first slogan line baked into the video's end card to „თქვენი საიმედო საინჟინრო პარტნიორი“. It is tuned to the current video (`ARES_MEP_4_sistema_branded_4K.mp4`) and skips frames that are already patched. `npm run frames` runs both steps on the default path `ares-v2-assets/source/ARES_MEP_4_sistema_branded_4K.mp4`; that folder is git-ignored, so copy the video there first.
 
-(`npm run frames` runs both on the default path `ares-v2-assets/source/ARES_MEP_4_sistema_branded_4K.mp4`. That folder is git-ignored, so copy the video there first.)
+After changing the frames, increase `V` in `src/components/HeroSequence.tsx`. Frames are cached as immutable, so without a new `V` returning visitors would keep seeing the old ones.
 
-`compose-mobile.mjs` has caption regions and frame windows tuned to the current video (`ARES_MEP_4_sistema_branded_4K.mp4`). A new video with a different layout needs those numbers adjusted. The BIM band video is `public/video/ares-mep-1080p.mp4`.
+The BIM band video is `public/video/ares-mep-1080p.mp4`.
 
 ## Environment variables
 

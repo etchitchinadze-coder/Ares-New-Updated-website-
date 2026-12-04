@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "frames": "node scripts/extract-frames.mjs && node scripts/compose-mobile.mjs",
+    "frames": "node scripts/extract-frames.mjs && node scripts/patch-endcard.mjs",
     "images": "node scripts/optimize-images.mjs"
   },
   "dependencies": {
