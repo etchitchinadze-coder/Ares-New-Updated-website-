@@ -331,6 +331,7 @@ export default function HeroSequence() {
         pos = 0;
         setIdx(0);
       }
+      st.classList.add("ready"); // the film now shows the poster's frame: drop the poster (letterbox bands take the frame's colour)
       sample();
       rev.src = `/hero/hero-${res}-rev${codec}.mp4?v=${V}`;
       rev.load();
