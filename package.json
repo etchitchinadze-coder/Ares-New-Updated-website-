@@ -6,8 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "frames": "node scripts/extract-frames.mjs && node scripts/patch-endcard.mjs",
-    "images": "node scripts/optimize-images.mjs"
+    "hero": "node scripts/build-hero-video.mjs",
+    "images": "node scripts/optimize-images.mjs",
+    "hero:mobile": "node scripts/build-hero-mobile.mjs"
   },
   "dependencies": {
     "gray-matter": "^4.0.3",

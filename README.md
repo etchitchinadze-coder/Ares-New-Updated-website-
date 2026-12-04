@@ -64,23 +64,27 @@ Empty for now, so /career shows the "send your CV" block only. To add a vacancy,
 
 `src/lib/site.ts` holds the phone number, email, social links (**currently placeholders**), the 4 systems and the navigation. The service pages' copy is in `src/lib/services.ts`. The homepage section copy is in `src/components/home/Sections.tsx`.
 
-## Hero: scroll image sequence
+## Hero film
 
-The hero is a canvas that scrubs through 360 frames while you scroll (700vh section, sticky stage).
+The hero plays the film system by system. One scroll (wheel, swipe, arrow key) plays it to the next resting point and stops there. The page stays put until the end card, then scrolls on normally. Scrolling up plays back to the previous point, using a reversed copy of the film. The resting points are `STOPS` / `MOBILE_STOPS` in `src/components/HeroSequence.tsx`.
 
-- `public/hero/d/000–359.webp`: the original video frames, 1600×900. The same set serves every screen. On portrait screens (phones, portrait tablets) the frame is shown at full width in the middle, on the video's own background colour, so phones see exactly the same film.
-- `public/hero/poster-d-first.jpg` / `poster-d-last.jpg`: first and last frames. The last frame is the static image shown when the user prefers reduced motion.
+Files in `public/hero/`:
 
-To regenerate the frames from a new video (needs `npm install`, which brings ffmpeg-static and sharp):
+- `hero-1440*.mp4`: 2560×1440, for desktop and large screens. `hero-720*.mp4`: 1280×720 (H.264 only), for small landscape screens.
+- `hero-m*.mp4`: 1080×2160 for phones. This is a close-up cut taken pixel for pixel from the 4K source, panning with the building. It ends before the end card. On phones the intro headline, the system names and the end card are set as text.
+- Each film comes in HEVC (`-hevc`) and H.264 (no suffix), each forward and reversed (`-rev`). The browser takes HEVC where it decodes it smoothly (Safari, iPhone, and Chrome/Edge with hardware support) and H.264 everywhere else. Every file stays just under 9.6 MB, the limit for GitHub's web upload, at the highest bitrate that fits (two-pass).
+- `poster-first.jpg`, `poster-last.jpg`, `poster-m-first.jpg`, `poster-m-last.jpg`: the first and last frames. The last frame is the static picture shown when the visitor prefers reduced motion.
+
+To rebuild from the source video (needs `npm install` for ffmpeg-static and sharp; copy the 4K video to `ares-v2-assets/source/ARES_MEP_4_sistema_branded_4K.mp4`, a git-ignored folder):
 
 ```bash
-node scripts/extract-frames.mjs path/to/video.mp4
-node scripts/patch-endcard.mjs
+npm run hero          # desktop films and posters
+npm run hero:mobile   # phone films and posters
 ```
 
-`patch-endcard.mjs` rewrites the first slogan line baked into the video's end card to „თქვენი საიმედო საინჟინრო პარტნიორი“. It is tuned to the current video (`ARES_MEP_4_sistema_branded_4K.mp4`) and skips frames that are already patched. `npm run frames` runs both steps on the default path `ares-v2-assets/source/ARES_MEP_4_sistema_branded_4K.mp4`; that folder is git-ignored, so copy the video there first.
+`npm run hero` also rewrites the first slogan line baked into the end card to „თქვენი საიმედო საინჟინრო პარტნიორი“. That step is tuned to the current video.
 
-After changing the frames, increase `V` in `src/components/HeroSequence.tsx`. Frames are cached as immutable, so without a new `V` returning visitors would keep seeing the old ones.
+After changing the films, increase `V` in `src/components/HeroSequence.tsx`. The files are cached as immutable, so without a new `V` returning visitors would keep seeing the old ones.
 
 The BIM band video is `public/video/ares-mep-1080p.mp4`.
 
@@ -112,10 +116,10 @@ Never commit real values. `.env*` is git-ignored except `.env.example`.
 
 ```
 content/            projects, blog, careers (Markdown)
-public/hero/        scroll sequence frames
+public/hero/        hero films and posters
 public/brand/       logos and the official MEPF symbols (unmodified)
-scripts/            frame extraction, mobile composition, image optimisation
-src/app/            routes: /, /projects, /projects/[slug], /blog, /blog/[slug], /services/[slug], /company, /career, 404, sitemap, robots, api/lead
+scripts/            hero film builds, image optimisation
+src/app/            routes: /, /services, /contact, /projects, /projects/[slug], /blog, /blog/[slug], /services/[slug], /company, /career, 404, sitemap, robots, api/lead
 src/components/     header, footer, hero, form, home sections
 src/lib/            site constants, content loader, service copy, tracking
 ```
