@@ -64,11 +64,12 @@ export const SYSTEMS: Record<
 export const SYSTEM_ORDER: SystemKey[] = ["mech", "plumb", "elec", "fire"];
 
 export const NAV = [
-  { href: "/#sec-svc", label: "სერვისები" },
+  { href: "/services", label: "სერვისები" },
   { href: "/projects", label: "პროექტები" },
   { href: "/services/bim", label: "BIM" },
   { href: "/blog", label: "ბლოგი" },
   { href: "/company", label: "კომპანია" },
+  { href: "/contact", label: "კონტაქტი" },
 ];
 
 export const BLOG_CATEGORIES = [
