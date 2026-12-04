@@ -1,7 +1,7 @@
 // Extracts the hero scroll sequence from the source video.
 // Usage: npm run frames -- [path/to/video.mp4]
-// Output: public/hero/d/000.webp… (1600×900) and public/hero/m/000.webp… (900×1600, centre crop),
-//         plus JPG posters for the first and last frame of each set.
+// Output: public/hero/d/000.webp… (1600×900) plus JPG posters of the first and last frame.
+// The same frames serve every screen; portrait screens show them at full width (HeroSequence.tsx).
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, rmSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,8 +34,6 @@ console.log(`source ${src}: ${dur.toFixed(2)}s → ${FRAMES} frames at ${fps.toF
 const sets = [
   // desktop: cover-fit into 16:9
   { key: "d", w: 1600, h: 900, vf: "scale=1600:900:force_original_aspect_ratio=increase,crop=1600:900" },
-  // mobile: centre crop to 9:16
-  { key: "m", w: 900, h: 1600, vf: "scale=-2:1600,crop=900:1600" },
 ];
 
 for (const s of sets) {
