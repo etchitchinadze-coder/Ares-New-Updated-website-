@@ -82,7 +82,7 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
               </div>
             </div>
           </div>
-          <Link href="/#sec-cta" className="post-cta">
+          <Link href="/contact" className="post-cta">
             გაქვთ ობიექტი? უფასო კონსულტაცია →
           </Link>
         </article>
