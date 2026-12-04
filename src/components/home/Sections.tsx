@@ -51,6 +51,64 @@ export function Intro() {
   );
 }
 
+export function ServiceCards() {
+  return (
+    <div className="svc-grid">
+      {SYSTEM_ORDER.map((k, i) => {
+        const s = SYSTEMS[k];
+        return (
+          <article key={k} className="svc-card" style={{ ["--i" as string]: i, ["--c" as string]: s.color }}>
+            <div className="bgimg">
+              <Image src={s.img} alt="" fill sizes="(max-width: 820px) 100vw, (max-width: 1023px) 50vw, 25vw" className="photo" />
+            </div>
+            <Sym k={k} color={s.color} />
+            <div className="label" style={{ color: s.color }} aria-hidden>
+              {s.latin}
+            </div>
+            <h3 className="head">{s.name}</h3>
+            <ul>
+              {s.items.map((it) => (
+                <li key={it}>{it}</li>
+              ))}
+            </ul>
+            <Link className="link-arrow cover-link" href={`/services/${s.slug}`}>
+              დეტალურად →<span className="sr-only">: {s.name}</span>
+            </Link>
+            <span className="bar4" aria-hidden />
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
+export function BimBand({ cta = { href: "/services/bim", label: "BIM კოორდინაცია →" } }: { cta?: { href: string; label: string } }) {
+  return (
+    <div className="bim-band" id="bim">
+      <div className="txt">
+        <div className="label" style={{ color: "var(--orange)" }}>
+          BIM COORDINATION
+        </div>
+        <h3 className="h3" style={{ marginTop: 14, fontSize: "clamp(26px,2.4vw,34px)" }}>
+          ოთხი სისტემა ერთ მოდელში
+        </h3>
+        <p>
+          კოლიზიებს მოდელში ვპოულობთ, სანამ ობიექტზე გადაკეთებად იქცევა. დეველოპერი ხედავს, სად გადის ყოველი მილი, არხი და
+          კაბელი, მონტაჟის დაწყებამდე.
+        </p>
+        <Link className="btn btn-orange" href={cta.href}>
+          {cta.label}
+        </Link>
+      </div>
+      <div className="media">
+        <video muted autoPlay loop playsInline preload="none" poster="/video/bim-poster.jpg" aria-label="ARES MEP სისტემების 3D მოდელი">
+          <source src="/video/ares-mep-1080p.mp4" type="video/mp4" />
+        </video>
+      </div>
+    </div>
+  );
+}
+
 export function Services() {
   return (
     <section id="sec-svc" className="sec bg-black">
@@ -63,54 +121,8 @@ export function Services() {
             ოთხი მიმართულება, თითოეული თავისი ფერით და სიმბოლოთი, როგორც ჩვენს ნახაზებზე.
           </p>
         </div>
-        <div className="svc-grid">
-          {SYSTEM_ORDER.map((k, i) => {
-            const s = SYSTEMS[k];
-            return (
-              <article key={k} className="svc-card" style={{ ["--i" as string]: i, ["--c" as string]: s.color }}>
-                <div className="bgimg">
-                  <Image src={s.img} alt="" fill sizes="(max-width: 820px) 100vw, (max-width: 1023px) 50vw, 25vw" className="photo" />
-                </div>
-                <Sym k={k} color={s.color} />
-                <div className="label" style={{ color: s.color }} aria-hidden>
-                  {s.latin}
-                </div>
-                <h3 className="head">{s.name}</h3>
-                <ul>
-                  {s.items.map((it) => (
-                    <li key={it}>{it}</li>
-                  ))}
-                </ul>
-                <Link className="link-arrow cover-link" href={`/services/${s.slug}`}>
-                  დეტალურად →<span className="sr-only">: {s.name}</span>
-                </Link>
-                <span className="bar4" aria-hidden />
-              </article>
-            );
-          })}
-        </div>
-        <div className="bim-band" id="bim">
-          <div className="txt">
-            <div className="label" style={{ color: "var(--orange)" }}>
-              BIM COORDINATION
-            </div>
-            <h3 className="h3" style={{ marginTop: 14, fontSize: "clamp(26px,2.4vw,34px)" }}>
-              ოთხი სისტემა ერთ მოდელში
-            </h3>
-            <p>
-              კოლიზიებს მოდელში ვპოულობთ, სანამ ობიექტზე გადაკეთებად იქცევა. დეველოპერი ხედავს, სად გადის ყოველი მილი, არხი და
-              კაბელი, მონტაჟის დაწყებამდე.
-            </p>
-            <a className="btn btn-orange" href="#sec-proc">
-              როგორ ვმუშაობთ →
-            </a>
-          </div>
-          <div className="media">
-            <video muted autoPlay loop playsInline preload="none" poster="/video/bim-poster.jpg" aria-label="ARES MEP სისტემების 3D მოდელი">
-              <source src="/video/ares-mep-1080p.mp4" type="video/mp4" />
-            </video>
-          </div>
-        </div>
+        <ServiceCards />
+        <BimBand />
       </div>
     </section>
   );
