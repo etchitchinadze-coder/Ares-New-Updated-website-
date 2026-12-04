@@ -1913,3 +1913,12 @@ button {
   aspect-ratio: auto;
   margin: 0 auto 40px;
 }
+
+/* Portrait screens show the whole video frame (like the canvas does), on black like the posters */
+@media (max-aspect-ratio: 1/1) {
+  .hero-poster,
+  .hero-static img {
+    object-fit: contain;
+    background: var(--black);
+  }
+}
