@@ -32,7 +32,7 @@ export default async function ServicePage({ params }: { params: Promise<{ slug: 
     <>
       <section className="svc-hero" style={{ background: s.bg, color: s.fg }}>
         <div className="wrap" style={{ position: "relative", zIndex: 1 }}>
-          <Crumbs items={[{ href: "/#sec-svc", label: "სერვისები" }, { href: `/services/${s.slug}`, label: s.title }]} />
+          <Crumbs items={[{ href: "/services", label: "სერვისები" }, { href: `/services/${s.slug}`, label: s.title }]} />
           <div className="label" style={{ marginBottom: 18 }}>
             {s.latin}
           </div>
