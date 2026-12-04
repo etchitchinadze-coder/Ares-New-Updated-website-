@@ -6,7 +6,7 @@ const COUNT = 360;
 const LERP = 0.15;
 const EAGER = 60;
 // Frames are served with an immutable cache header: bump V whenever the frame files change.
-const V = 2;
+const V = 3;
 const src = (set: "d" | "m", i: number) => `/hero/${set}/${String(i).padStart(3, "0")}.webp?v=${V}`;
 
 /**
@@ -35,7 +35,12 @@ export default function HeroSequence() {
     const ctx = cv.getContext("2d", { alpha: false })!;
     const sets: Record<"d" | "m", (HTMLImageElement | null)[]> = { d: Array(COUNT).fill(null), m: Array(COUNT).fill(null) };
     const loading: Record<"d" | "m", boolean> = { d: false, m: false };
-    let set: "d" | "m" = innerWidth / innerHeight < 1 ? "m" : "d";
+    // One set for every screen: the original video frames. Portrait screens show them at full width
+// on the video's own background colour (see draw), so phones see exactly the same film.
+let set: "d" | "m" = "d";
+    const probe = document.createElement("canvas");
+    probe.width = probe.height = 1;
+    const pctx = probe.getContext("2d", { willReadFrequently: true })!;
     let current = 0, drawn = -1, drawnSet = "", w = 0, h = 0, raf = 0, active = true, dead = false;
     // rAF is paused in hidden/background pages; fall back to a slow timer there so the stage stays current
     const schedule = (fn: () => void) =>
@@ -105,7 +110,7 @@ export default function HeroSequence() {
       cv.height = Math.round(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.imageSmoothingQuality = "high";
-      const next = w / h < 1 ? "m" : "d";
+      const next = "d";
       if (next !== set) {
         set = next;
         loadSet(set);
@@ -120,28 +125,33 @@ export default function HeroSequence() {
       const iw = img.naturalWidth, ih = img.naturalHeight;
       // "cover", but never crop more than the safe margin at the sides: the captions and the
       // progress indicator sit close to the left/right edges of the frames.
-      const safe = set === "d" ? 40 : 20;
-      let s = Math.min(Math.max(w / iw, h / ih), w / (iw - 2 * safe));
-      let dy = (h - ih * s) / 2;
-      if (set === "m") {
-        // Portrait frames: on wider portrait screens (tablets) cover would crop the top and bottom,
-        // pushing the system indicator under the header. Keep the band from just above the indicator
-        // to below the captions (y 80..1440 of 1600) on screen; blurred side columns fill any gap.
-        const top = (80 / 1600) * ih, band = (1360 / 1600) * ih;
-        s = Math.min(s, h / band);
-        dy = Math.min(0, Math.max(h - ih * s, h / 2 - (top + band / 2) * s));
-      }
-      const dw = iw * s, dh = ih * s, dx = (w - dw) / 2;
-      ctx.drawImage(img, dx, dy, dw, dh);
-      if (dx > 0.5) {
-        // side gaps: stretch the frame's edge columns (blurred backdrop there)
-        ctx.drawImage(img, 0, 0, 2, ih, 0, dy, Math.ceil(dx) + 1, dh);
-        ctx.drawImage(img, iw - 2, 0, 2, ih, Math.floor(dx + dw) - 1, dy, Math.ceil(dx) + 1, dh);
-      }
+      // "cover", but never crop more than the safe margin at the sides: the captions and the
+      // progress indicator sit close to the left/right edges of the frames.
+      const safe = 40;
+      const s = Math.min(Math.max(w / iw, h / ih), w / (iw - 2 * safe));
+      const dw = iw * s, dh = ih * s, dx = (w - dw) / 2, dy = (h - dh) / 2;
       if (dy > 0.5) {
-        // fill the thin top/bottom bands by stretching the frame's edge rows (flat background colour)
-        ctx.drawImage(img, 0, 0, iw, 2, dx, 0, dw, Math.ceil(dy) + 1);
-        ctx.drawImage(img, 0, ih - 2, iw, 2, dx, Math.floor(dy + dh) - 1, dw, Math.ceil(dy) + 1);
+        // Portrait / tall screens: the frame sits in the middle at full width, on the video's own
+        // background colour: flat above (the top rows of every frame are plain), a little darker
+        // below (the video has a vignette), where the frame's bottom edge fades into it.
+        pctx.drawImage(img, 0, 0, iw, 3, 0, 0, 1, 1);
+        const [r, g, b] = pctx.getImageData(0, 0, 1, 1).data;
+        const rgba = (k: number, a: number) => `rgba(${Math.round(r * k)},${Math.round(g * k)},${Math.round(b * k)},${a})`;
+        const top = Math.ceil(dy), bot = Math.floor(dy + dh);
+        ctx.fillStyle = rgba(1, 1);
+        ctx.fillRect(0, 0, w, top + 1);
+        ctx.fillStyle = rgba(0.86, 1);
+        ctx.fillRect(0, bot - 1, w, h - bot + 1);
+        ctx.drawImage(img, dx, dy, dw, dh);
+        // no fade at the top: the logo and the 01–04 indicator sit right at the frame's top edge
+        const fadeBot = Math.min(dh * 0.18, 70);
+        const grad = ctx.createLinearGradient(0, dy + dh - fadeBot, 0, dy + dh);
+        grad.addColorStop(0, rgba(0.86, 0));
+        grad.addColorStop(1, rgba(0.86, 1));
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, dy + dh - fadeBot, w, fadeBot + 1);
+      } else {
+        ctx.drawImage(img, dx, dy, dw, dh);
       }
       return img === sets[set][i];
     }
@@ -193,7 +203,6 @@ export default function HeroSequence() {
     return (
       <section id="sec-hero" className="hero-static" aria-label="ARES 3D ანიმაცია">
         <picture>
-          <source media="(max-aspect-ratio: 1/1)" srcSet={`/hero/poster-m-last.jpg?v=${V}`} />
           <img src={`/hero/poster-d-last.jpg?v=${V}`} alt="ARES — თქვენი საიმედო საინჟინრო პარტნიორი პროექტირებიდან ექსპლუატაციაში მიღებამდე" />
         </picture>
       </section>
@@ -204,7 +213,6 @@ export default function HeroSequence() {
     <section id="sec-hero" ref={section} className="hero-seq" aria-label="ARES 3D ანიმაცია: ოთხი სისტემა ერთ შენობაში">
       <div className="hero-stage">
         <picture>
-          <source media="(max-aspect-ratio: 1/1)" srcSet="/hero/poster-m-first.jpg" />
           <img className="hero-poster" src="/hero/poster-d-first.jpg" alt="" fetchPriority="high" />
         </picture>
         <canvas ref={canvas} aria-hidden />
