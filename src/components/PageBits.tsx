@@ -33,7 +33,7 @@ export function CtaBlock({ title = "გაქვთ ობიექტი? უ�
           <h2 className="h3" style={{ fontSize: "clamp(26px,2.6vw,38px)" }}>
             გეგმავთ ან აშენებთ?
           </h2>
-          <Link className="btn" style={{ background: "var(--black)", color: "var(--white)" }} href="/#sec-cta">
+          <Link className="btn" style={{ background: "var(--black)", color: "var(--white)" }} href="/contact">
             {title}
           </Link>
         </div>

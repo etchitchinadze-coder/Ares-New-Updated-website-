@@ -6,7 +6,7 @@ import Sym from "./Sym";
 
 const TYPES = ["საცხოვრებელი", "ოფისი", "კომერციული", "სახლი / ვილა", "სხვა"];
 
-function formatPhone(raw: string) {
+export function formatPhone(raw: string) {
   let d = raw.replace(/\D/g, "");
   if (d.startsWith("995")) d = d.slice(3);
   d = d.slice(0, 9);
@@ -157,6 +157,9 @@ export default function LeadForm() {
       <button className="btn btn-orange" type="submit" disabled={state === "sending"}>
         {state === "sending" ? "იგზავნება…" : "გაგზავნა →"}
       </button>
+      <a className="lf-more" href="/contact">
+        გაქვთ კონკრეტული ობიექტი? შეავსეთ დეტალური განაცხადი →
+      </a>
       <div className="status" role="alert">
         {state === "error" && "გაგზავნა ვერ მოხერხდა. გთხოვთ, დაგვირეკოთ: +995 595 555 335"}
       </div>
