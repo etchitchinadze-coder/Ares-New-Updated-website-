@@ -101,14 +101,33 @@ export default function HeroSequence() {
       for (const q of pushes) sum += q[1];
       return sum / 0.25;
     }
-    // while the film moves, its speed eases toward what the scroll asks for
-    let rate = RATE, rater = 0;
+    // while the film moves, its speed follows the scroll in a few coarse steps, changed at most every
+    // 300 ms: Safari stalls the film if its playback rate changes on every frame
+    const RATES = [RATE, 2, 3, MAX_RATE];
+    const wanted = () => {
+      const r = RATE + velocity() / PX_PER_RATE;
+      let best = RATES[0];
+      for (const x of RATES) if (r >= x - 0.25) best = x;
+      return best;
+    };
+    let rateAt = 0, rater = 0;
     function rateLoop() {
-      const target = Math.min(MAX_RATE, RATE + velocity() / PX_PER_RATE);
-      rate += (target - rate) * (target > rate ? 0.35 : 0.08);
-      if (Math.abs(vid.playbackRate - rate) > 0.03) vid.playbackRate = rate;
-      rater = requestAnimationFrame(rateLoop);
+      const now = performance.now();
+      if (now - rateAt >= 300) {
+        const cur = vid.playbackRate;
+        const want = wanted();
+        // speed up at once; slow down one step at a time
+        const next = want > cur ? want : want < cur ? RATES[Math.max(0, RATES.indexOf(cur) - 1)] ?? RATE : cur;
+        if (next !== cur) {
+          vid.playbackRate = next;
+          rateAt = now;
+        }
+      }
+      rater = window.setTimeout(rateLoop, 100);
     }
+    // the film must never hold the page while it is stuck (a stall, a browser that will not play):
+    // after two stalls the page stops waiting for it
+    let stalls = 0, lastMove = 0;
     let D = 24;
 
     // pick the film: the portrait cut on phones, otherwise by the pixels the frame covers
@@ -174,15 +193,21 @@ export default function HeroSequence() {
     const seek = (t: number) =>
       new Promise<void>((resolve) => {
         if (Math.abs(vid.currentTime - t) < 0.01) return resolve();
-        vid.addEventListener("seeked", () => resolve(), { once: true });
+        const done = () => (clearTimeout(tm), resolve());
+        const tm = window.setTimeout(() => (vid.removeEventListener("seeked", done), resolve()), 1500);
+        vid.addEventListener("seeked", done, { once: true });
         vid.currentTime = t;
       });
     /** play from where it is until time `to`, then pause. Frame-accurate via requestVideoFrameCallback
      *  where it runs; timeupdate and a timer back it up. Ends early (false) when `token` changes. */
+    let stalled = false;
     const playTo = (to: number) =>
       new Promise<boolean>((resolve) => {
         const my = token;
         let done = false, timer = 0;
+        let lastT = vid.currentTime;
+        lastMove = performance.now();
+        stalled = false;
         const finish = (ok: boolean) => {
           if (done) return;
           done = true;
@@ -195,14 +220,22 @@ export default function HeroSequence() {
         function check() {
           if (done) return;
           if (dead || my !== token) return finish(false);
-          const r = vid.playbackRate || 1;
+          const r = vid.playbackRate || 1, now = performance.now();
           if (vid.currentTime >= to - (0.5 / 30) * r || vid.ended) return finish(true);
+          if (vid.currentTime !== lastT) {
+            lastT = vid.currentTime;
+            lastMove = now;
+          } else if (now - lastMove > 1500) {
+            stalled = true;
+            return finish(false);
+          }
           if (vid.requestVideoFrameCallback) vid.requestVideoFrameCallback(check);
           clearTimeout(timer);
-          timer = window.setTimeout(check, Math.max(16, ((to - vid.currentTime) / r) * 1000 - 8));
+          timer = window.setTimeout(check, Math.min(250, Math.max(16, ((to - vid.currentTime) / r) * 1000 - 8)));
         }
         vid.addEventListener("timeupdate", check);
         vid.addEventListener("ended", check);
+        timer = window.setTimeout(check, 250);
         vid.play().then(check, () => finish(false));
       });
 
@@ -216,13 +249,19 @@ export default function HeroSequence() {
       pos = target;
       setIdx(target);
       startSampler();
-      rate = Math.max(RATE, Math.min(MAX_RATE, RATE + velocity() / PX_PER_RATE));
-      vid.playbackRate = rate;
-      rater = requestAnimationFrame(rateLoop);
+      vid.playbackRate = wanted();
+      rateAt = performance.now();
+      rateLoop();
       const ok = await playTo(stops[target]);
-      cancelAnimationFrame(rater);
+      clearTimeout(rater);
       stopSampler();
       if (!ok && !dead && vid.error) setFailed(true);
+      else if (!ok && stalled && !dead) {
+        // stuck: cut to the resting point instead, and stop holding the page once it happens again
+        stalls++;
+        await seek(stops[target]);
+        sample();
+      }
       moving = false;
       setBusy(false);
       // reached the end card: a scroll still under way (trackpad momentum) must not carry past it
@@ -266,7 +305,8 @@ export default function HeroSequence() {
         if (moving) return scheduleNext(120);
         // on a slow connection, wait until the next part has loaded so the film never freezes mid-way
         // (give up waiting after ~8 s: some browsers stop buffering ahead of a paused video)
-        if (!bufferedTo(stops[pos + 1] + 0.3) && waited < 8000) {
+        // (a visitor who is scrolling waits at most 1.5 s: the page is held meanwhile)
+        if (!bufferedTo(stops[pos + 1] + 0.3) && waited < (performance.now() - lastPush < 600 ? 1500 : 8000)) {
           waited += 150;
           return scheduleNext(150);
         }
@@ -292,7 +332,7 @@ export default function HeroSequence() {
     // LOAD_HOLD_MAX), so nobody scrolls past it unseen. After the end card the page scrolls as usual.
     // ("გამოტოვება" skips straight down.)
     let loadHoldFrom = 0;
-    const engaged = () => window.scrollY < 4 && visible;
+    const engaged = () => window.scrollY < 4 && visible && stalls < 2;
     function downIntent(e: Event, px: number) {
       const now = performance.now();
       if (pos >= LAST && !moving) {
@@ -307,6 +347,8 @@ export default function HeroSequence() {
         if (!loadHoldFrom) loadHoldFrom = now;
         if (now - loadHoldFrom > LOAD_HOLD_MAX) return;
       }
+      // the film is not moving although it should: let the page go rather than freeze it
+      if (moving && now - lastMove > 1200) return;
       e.preventDefault();
       push(px);
       if (pos >= 0 && !moving) scheduleNext(0);
@@ -406,7 +448,7 @@ export default function HeroSequence() {
       window.removeEventListener("keydown", onKey);
       vid.removeEventListener("error", onErr);
       vid.removeEventListener("progress", onProgress);
-      cancelAnimationFrame(rater);
+      clearTimeout(rater);
       vid.pause();
     };
   }, [reduced, failed]);
