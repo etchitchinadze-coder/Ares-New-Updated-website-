@@ -627,9 +627,28 @@ button {
   z-index: 2;
   transition: opacity 0.6s var(--ease);
 }
-.hero-ui.wait {
+.hero-ui.wait .hero-steps {
   opacity: 0;
   pointer-events: none;
+}
+/* loading bar while the film arrives; gone once it plays */
+.hero-load {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  z-index: 3;
+  height: 3px;
+  width: 100%;
+  background: var(--orange);
+  transform-origin: left;
+  transform: scaleX(calc(0.04 + 0.96 * var(--load, 0)));
+  transition:
+    transform 0.4s var(--ease),
+    opacity 0.5s var(--ease) 0.2s;
+  pointer-events: none;
+}
+.hero-stage.ready .hero-load {
+  opacity: 0;
 }
 .hero-hint {
   position: absolute;
