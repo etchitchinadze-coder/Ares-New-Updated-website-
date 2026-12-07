@@ -524,7 +524,12 @@ button {
   opacity: 0;
   transition: opacity 0.4s linear 0.3s;
 }
+/* a dot click cuts to another system through a short dip */
+.hero-stage.cut video {
+  opacity: 0;
+}
 .hero-stage video {
+  transition: opacity 0.16s linear;
   position: absolute;
   max-width: none;
   object-fit: fill;
