@@ -86,10 +86,18 @@ const org = {
   ],
 };
 
+/**
+ * Holds the page still while the hero film has not started yet: from the first moment the page shows,
+ * before React has run, a scroll down at the top of the home page must not carry a visitor past the
+ * film. HeroSequence takes over (window.__heroPreOff) as soon as it runs; the hold gives up after 10 s.
+ */
+const HERO_PRE = `(function(){var t=Date.now(),k=["ArrowDown","PageDown"," "];function h(e){if(Date.now()-t>1e4||window.scrollY>4||!document.querySelector(".hero-film"))return;if(e.type==="wheel"&&e.deltaY<=0)return;if(e.type==="keydown"&&k.indexOf(e.key)<0)return;if(e.cancelable)e.preventDefault();window.__heroPre=1}var o={passive:false};addEventListener("wheel",h,o);addEventListener("touchmove",h,o);addEventListener("keydown",h);window.__heroPreOff=function(){removeEventListener("wheel",h,o);removeEventListener("touchmove",h,o);removeEventListener("keydown",h)}})()`;
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="ka" className={`${ninoBold.variable} ${ninoRegular.variable} ${noto.variable}`}>
       <body>
+        <script dangerouslySetInnerHTML={{ __html: HERO_PRE }} />
         <a className="skip-link" href="#main">
           მთავარ შიგთავსზე გადასვლა
         </a>
