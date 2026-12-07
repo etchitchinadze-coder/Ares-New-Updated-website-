@@ -11,8 +11,8 @@ const MOBILE_STOPS = [1.8, 5.8, 10.4, 14.9, 19.5, 22.1, 22.42];
 /** Phones: the portrait film is a square, wider than the screen. On each resting point the view sweeps
  *  across it from `from` to `to` (0 = its left edge, 1 = its right edge), so every label is seen whole. */
 const PAN: [number, number][] = [[0.5, 0.5], [0, 1], [0, 1], [0, 1], [0, 1], [0.6, 1], [1, 1]];
-/** phones rest a little longer on each system: the sweep needs the time */
-const PHONE_HOLD = 1.3;
+/** phones: one leg of the sweep (ms); while the film waits on a step, the view glides to and fro */
+const SWEEP_MS = 4200;
 const LABELS = ["ოთხი სისტემა", "გათბობა და ვენტილაცია", "წყალი და კანალიზაცია", "ელექტროობა", "სახანძრო სისტემები", "ერთი მოდელი", "ARES"];
 const LAST = STOPS.length - 1;
 /** Phones get a close-up cut of the film without its text: the captions are set as text instead. */
@@ -43,12 +43,9 @@ async function pickCodec(w: number, h: number): Promise<"" | "-hevc"> {
   if (await ok('video/mp4; codecs="hvc1.1.6.L150.90"')) return "-hevc";
   return "";
 }
-const RATE = 1.15; // playback speed when the film moves on by itself
 /** playback speed of a move the visitor asked for with a scroll. Kept at 2: faster, the films drop
  *  frames (stutter); and the speed is set once per move, never changed mid-move (Safari hitches). */
 const STEP_RATE = 2;
-/** How long the film rests on each point before moving on by itself (ms): intro, the four systems, the combined model. */
-const HOLD = [1600, 3000, 3000, 3000, 3000, 2600];
 /** one scroll gesture is one step; a long, continuous scroll takes another step every this many px */
 const STEP_PX = 1200;
 /** wheel events closer together than this belong to the same gesture (trackpad momentum included) */
@@ -56,17 +53,26 @@ const GESTURE_GAP = 220;
 /** while the film is still loading, the page waits this long for it before letting a scroll through */
 const LOAD_HOLD_MAX = 9000;
 
+declare global {
+  interface Window {
+    /** set by the inline script in the root layout: a scroll came before this code ran */
+    __heroPre?: number;
+    __heroPreOff?: () => void;
+  }
+}
+
 type Vid = HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number };
 
 /**
  * Hero film in steps: the intro, the four systems, the combined model, the end card. While the hero is
  * at the top of the page, scrolling does not move the page: each scroll (a wheel or trackpad gesture,
  * a swipe, a key press) plays the film on to the next step, and only after the end card does the page
- * scroll on. A visitor who does not scroll sees the film move on by itself, resting on each step.
- * "გამოტოვება" skips straight down; the dots cut straight to a step. Once seen to the end, the film no
- * longer holds the page in this visit (scrolling back up does not pull the visitor in again);
- * "ხელახლა ნახვა" replays it. Portrait screens (phones) play their own square cut of the film, swept
- * across on each step (PAN), with the system names set as text.
+ * scroll on. The film moves only when scrolled: from the first moment (an inline script holds the page
+ * even before this code runs). "გამოტოვება" skips straight down; the dots cut straight to a step.
+ * Once seen to the end, the film does not pull a visitor back in when they scroll up again;
+ * "ხელახლა ნახვა" (or a dot) replays it, and then the page waits for it again. Portrait screens
+ * (phones) play their own square cut of the film, swept across on each step (PAN), with the system
+ * names set as text.
  */
 export default function HeroSequence() {
   const stage = useRef<HTMLDivElement>(null);
@@ -87,7 +93,8 @@ export default function HeroSequence() {
   }, []);
 
   useEffect(() => {
-    if (reduced || failed) return;
+    // the still picture (reduced motion, no autoplay): nothing to wait for
+    if (reduced || failed) return void window.__heroPreOff?.();
     const st = stage.current!, vid = fwdRef.current as Vid;
     let dead = false;
     let pos = -1; // index of the resting point we are at (or heading to)
@@ -100,6 +107,7 @@ export default function HeroSequence() {
     let stalls = 0, lastMove = 0;
     // the page is held until the film reaches its end card (or the visitor skips it), once per visit
     let hold = true;
+    let loadHoldFrom = 0; // when a scroll was first held while the film was still loading
     const release = () => {
       hold = false;
       queued = 0;
@@ -233,8 +241,8 @@ export default function HeroSequence() {
       });
 
     let releaseUntil = 0;
-    /** play on to the next resting point: quicker when the visitor asked for it */
-    async function advance(asked: boolean) {
+    /** play on to the next resting point */
+    async function advance() {
       if (moving || pos < 0 || pos >= LAST) return;
       moving = true;
       setBusy(true);
@@ -242,9 +250,9 @@ export default function HeroSequence() {
       pos = target;
       setIdx(target);
       startSampler();
-      const rate = asked ? STEP_RATE : RATE;
-      // the speed is set only while the film is paused or changes speed: never mid-move
-      if (vid.playbackRate !== rate && (vid.paused || asked)) vid.playbackRate = rate;
+      stopSweep();
+      // the speed is set once, never changed mid-move
+      if (vid.playbackRate !== STEP_RATE) vid.playbackRate = STEP_RATE;
       {
         // phones: during the move, glide to where this step's sweep starts (mid-way when steps follow on)
         const [a, b] = panOf(target);
@@ -263,7 +271,7 @@ export default function HeroSequence() {
       }
       moving = false;
       setBusy(false);
-      if (ok && vid.paused && !dead) setPan(panOf(target)[1], Math.max(900, rest()));
+      if (ok && vid.paused && !dead) sweep(target);
       if (pos >= LAST && ok) {
         // the end card: from now on the page scrolls; a scroll still under way (trackpad momentum)
         // must not carry the visitor past it at once
@@ -277,7 +285,15 @@ export default function HeroSequence() {
       token++;
       queued = 0;
       clearTimeout(autoTimer);
+      stopSweep();
       vid.pause();
+      // going back into the film (replay, a dot): the page waits for it again
+      if (i < LAST) {
+        hold = true;
+        releaseUntil = 0;
+        loadHoldFrom = 0;
+        if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "smooth" });
+      }
       pos = i;
       setIdx(i);
       st.classList.add("cut");
@@ -287,12 +303,10 @@ export default function HeroSequence() {
       await seek(stops[i]);
       sample();
       st.classList.remove("cut");
-      setPan(panOf(i)[1], Math.max(900, rest()));
-      scheduleNext();
+      sweep(i);
     }
 
-    // ── the film moves on: at once for a step the visitor asked for, otherwise by itself after a rest
-    // on each step so its labels can be read. It stops on the end card, and waits while out of view.
+    // ── the film moves on only for a step the visitor asked for (a scroll), and only while in view
     /** is the film downloaded from where it is up to time t? */
     function bufferedTo(t: number) {
       const b = vid.buffered, now = vid.currentTime;
@@ -300,33 +314,40 @@ export default function HeroSequence() {
       return false;
     }
     let autoTimer = 0, visible = true, waited = 0;
-    /** the rest on the current step before the film moves on by itself */
-    function rest() {
-      if (queued > 0 || !vid.paused) return 0;
-      return (HOLD[pos] ?? 3000) * (portrait && pos > 0 ? PHONE_HOLD : 1);
+    // phones: while the film waits on a step, the view glides across the square film and back, so
+    // every label is seen whole
+    let sweepTimer = 0;
+    function stopSweep() {
+      clearTimeout(sweepTimer);
     }
-    function scheduleNext(delay = rest()) {
+    function sweep(i: number) {
+      stopSweep();
+      if (!portrait) return;
+      const [a, b] = panOf(i);
+      if (a === b) return setPan(a, 900);
+      let toB = true;
+      const leg = () => {
+        setPan(toB ? b : a, SWEEP_MS);
+        toB = !toB;
+        sweepTimer = window.setTimeout(leg, SWEEP_MS + 700);
+      };
+      leg();
+    }
+    function scheduleNext(delay = 0) {
       clearTimeout(autoTimer);
-      if (dead || pos < 0 || pos >= LAST || !visible) return;
+      if (dead || pos < 0 || pos >= LAST || !visible || queued <= 0) return;
       autoTimer = window.setTimeout(async () => {
         if (dead || !visible) return;
         if (moving) return scheduleNext(120);
-        const asked = queued > 0;
-        if (asked && vid.paused) {
-          // a step the visitor asked for waits for the next part to download at most 1.5 s
-          if (!bufferedTo(stops[pos + 1] + 0.3) && waited < 1500) {
-            waited += 150;
-            return scheduleNext(150);
-          }
-        } else if (!asked && !bufferedTo(stops[pos + 1] + 0.3) && waited < 8000) {
-          // moving on by itself: wait until the next part has loaded so the film never freezes
-          // mid-way (give up after ~8 s: some browsers stop buffering ahead of a paused video)
+        if (queued <= 0) return;
+        // wait for the next part to download, at most 1.5 s (the page is held meanwhile)
+        if (vid.paused && !bufferedTo(stops[pos + 1] + 0.3) && waited < 1500) {
           waited += 150;
           return scheduleNext(150);
         }
         waited = 0;
-        if (asked) queued--;
-        await advance(asked);
+        queued--;
+        await advance();
         scheduleNext();
       }, delay);
     }
@@ -353,7 +374,6 @@ export default function HeroSequence() {
     // ── the page waits for the film: while the hero is at the top and the film has not reached the end
     // card, a scroll does not move the page but plays the next step. This holds from the first moment,
     // also while the film is still loading (up to LOAD_HOLD_MAX), so nobody scrolls past it unseen.
-    let loadHoldFrom = 0;
     const engaged = () => window.scrollY < 4 && visible && stalls < 2 && hold;
     /** should a scroll now be kept from moving the page? */
     function holding(now: number) {
@@ -422,6 +442,8 @@ export default function HeroSequence() {
         step();
       }
     }
+    // from here on these listeners hold the page; the inline script that held it until now steps down
+    window.__heroPreOff?.();
     window.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("touchstart", onTouchStart, { passive: true });
     window.addEventListener("touchmove", onTouchMove, { passive: false });
@@ -477,12 +499,14 @@ export default function HeroSequence() {
       if (Math.abs(vid.currentTime - stops[0]) > 0.05) await seek(stops[0]);
       pos = 0;
       setIdx(0);
-      setPan(panOf(0)[1], 0);
+      setPan(panOf(0)[0], 0);
+      sweep(0);
       st.classList.add("ready"); // the film now shows the poster's frame: drop the poster
       st.style.setProperty("--load", "1");
       sample();
-      // a visitor who scrolled while it loaded goes on at once; the film runs only while in view
-      scheduleNext(queued > 0 || performance.now() - lastInput < 1500 ? 0 : undefined);
+      // scrolls made while it loaded (also before this code ran: the inline script counted them)
+      if (window.__heroPre && !queued) queued = 1;
+      scheduleNext(0);
     })();
 
     return () => {
@@ -493,6 +517,7 @@ export default function HeroSequence() {
       io.disconnect();
       clearTimeout(sampler);
       clearTimeout(autoTimer);
+      stopSweep();
       window.removeEventListener("wheel", onWheel);
       window.removeEventListener("touchstart", onTouchStart);
       window.removeEventListener("touchmove", onTouchMove);
