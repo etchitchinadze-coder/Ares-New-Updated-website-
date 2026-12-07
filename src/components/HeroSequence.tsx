@@ -39,15 +39,15 @@ async function pickCodec(w: number, h: number): Promise<"" | "-hevc"> {
   return "";
 }
 const RATE = 1.15; // playback speed between stops
-const QUIET_MS = 220; // a new step needs a pause in wheel/trackpad input (stops trackpad inertia from skipping systems)
+/** How long the film rests on each point before moving on (ms): intro, the four systems, the combined model. */
+const HOLD = [2200, 2600, 2600, 2600, 2600, 2400];
 
 type Vid = HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number };
 
 /**
- * Hero film, played system by system. One scroll (wheel, swipe, arrow key) plays the film to the next
- * resting point at a fixed speed and stops there; the page itself stays put until the last point
- * (the end card), after which normal scrolling continues. Scrolling up plays back to the previous
- * point, using a reversed copy of the film. Portrait screens (phones) play their own 1080×2160 cut of
+ * Hero film, played system by system on its own: it rests on each system for a moment (HOLD), then
+ * plays on, and stops on the end card. It never holds the page's scroll. The dots jump to a system
+ * (backwards via a reversed copy of the film), and the film carries on from there. Portrait screens (phones) play their own 1080×2160 cut of
  * the film, with the system captions set as text.
  */
 export default function HeroSequence() {
@@ -77,7 +77,6 @@ export default function HeroSequence() {
     let moving = false;
     let active: Vid = fwd;
     let D = 24;
-    let needQuiet = false, quietTimer = 0;
 
     // pick the film: the portrait cut on phones, otherwise by the pixels the frame covers
     const portrait = innerHeight > innerWidth;
@@ -197,6 +196,7 @@ export default function HeroSequence() {
         ok = await playTo(fwd, stops[target], rate);
       } else {
         const t = D - fwd.currentTime;
+        loadRev();
         if (rev.readyState >= 2 || (await Promise.race([ready(rev).then(() => true), new Promise((r) => setTimeout(() => r(false), 1500))]))) {
           if (active === fwd) {
             await seek(rev, t);
@@ -212,79 +212,67 @@ export default function HeroSequence() {
       if (!ok && !dead && fwd.error) setFailed(true);
       moving = false;
       setBusy(false);
-      needQuiet = true;
-      touch();
     }
-    const step = (d: number) => goTo((pos < 0 ? 0 : pos) + d);
-    api.current = { goTo, step };
 
-    function touch() {
-      clearTimeout(quietTimer);
-      quietTimer = window.setTimeout(() => (needQuiet = false), QUIET_MS);
+    // ── autoplay: the film moves on by itself, resting a moment on each system so its labels can be
+    // read, and stops on the end card. The page scrolls normally the whole time; the film pauses
+    // while the hero is out of view and carries on when it comes back.
+    // the reversed film (only needed for the dots, going back) loads after the main film, so it
+    // never takes bandwidth from it
+    let revLoaded = false;
+    function loadRev() {
+      if (revLoaded || dead || pos < 0) return;
+      revLoaded = true;
+      rev.src = `/hero/hero-${res}-rev${codec}.mp4?v=${V}`;
+      rev.load();
     }
-    const engaged = () => window.scrollY < 4 && pos >= 0;
+    /** is the film downloaded from where it is up to time t? */
+    function bufferedTo(t: number) {
+      const b = fwd.buffered, now = fwd.currentTime;
+      for (let i = 0; i < b.length; i++) if (b.start(i) <= now + 0.1 && b.end(i) >= Math.min(t, D - 0.1)) return true;
+      return false;
+    }
+    const onProgress = () => bufferedTo(D) && loadRev();
+    fwd.addEventListener("progress", onProgress);
 
-    function onWheel(e: WheelEvent) {
-      if (!engaged() || e.ctrlKey) return;
-      const dir = Math.sign(e.deltaY);
-      if (!dir) return;
-      if (moving || needQuiet) {
-        if (moving || (dir > 0 ? pos < LAST : pos > 0)) e.preventDefault();
-        touch();
-        return;
-      }
-      if (dir > 0 && pos >= LAST) return; // end card: the page scrolls on
-      if (dir < 0 && pos <= 0) return;
-      e.preventDefault();
-      touch();
-      step(dir);
+    let autoTimer = 0, visible = true, waited = 0;
+    function scheduleNext(delay = HOLD[pos] ?? 2600) {
+      clearTimeout(autoTimer);
+      if (dead || pos < 0 || pos >= LAST || !visible) return;
+      autoTimer = window.setTimeout(async () => {
+        if (dead || !visible) return;
+        if (moving) return scheduleNext(300);
+        // on a slow connection, wait until the next part has loaded so the film never freezes mid-way
+        // (give up waiting after ~8 s: some browsers stop buffering ahead of a paused video)
+        if (!bufferedTo(stops[pos + 1] + 0.3) && waited < 8000) {
+          waited += 300;
+          return scheduleNext(300);
+        }
+        waited = 0;
+        await goTo(pos + 1);
+        scheduleNext();
+      }, delay);
     }
-    let y0 = 0, swiped = false;
-    const onTouchStart = (e: TouchEvent) => {
-      y0 = e.touches[0].clientY;
-      swiped = false;
+    const jump = async (i: number) => {
+      clearTimeout(autoTimer);
+      await goTo(i);
+      scheduleNext();
     };
-    function onTouchMove(e: TouchEvent) {
-      if (!engaged()) return;
-      const dy = y0 - e.touches[0].clientY;
-      const dir = Math.sign(dy);
-      if (moving) return e.preventDefault();
-      if (!dir || (dir > 0 && pos >= LAST) || (dir < 0 && pos <= 0)) return;
-      e.preventDefault();
-      if (!swiped && Math.abs(dy) > 28) {
-        swiped = true;
-        step(dir);
-      }
-    }
-    function onKey(e: KeyboardEvent) {
-      if (!engaged() || e.altKey || e.ctrlKey || e.metaKey) return;
-      const t = e.target as HTMLElement;
-      if (t.closest("input,textarea,select,[contenteditable]")) return;
-      const dir = ["ArrowDown", "PageDown"].includes(e.key) || (e.key === " " && !e.shiftKey) ? 1 : ["ArrowUp", "PageUp"].includes(e.key) ? -1 : 0;
-      if (!dir || (dir > 0 && pos >= LAST && !moving) || (dir < 0 && pos <= 0)) return;
-      e.preventDefault();
-      if (!moving) step(dir);
-    }
-    // coming back up from the page into the hero: let the trackpad's momentum die out first
-    let away = window.scrollY >= 4;
-    function onScroll() {
-      const now = window.scrollY >= 4;
-      if (away && !now) {
-        needQuiet = true;
-        touch();
-      }
-      away = now;
-    }
+    api.current = { goTo: jump, step: (d: number) => jump((pos < 0 ? 0 : pos) + d) };
+    const io = new IntersectionObserver(
+      ([e]) => {
+        visible = e.intersectionRatio > 0.35;
+        if (visible) scheduleNext();
+        else clearTimeout(autoTimer);
+      },
+      { threshold: [0, 0.35, 0.7] },
+    );
+    io.observe(st);
 
     const ro = new ResizeObserver(layout);
     ro.observe(st);
     layout();
     show(fwd);
-    window.addEventListener("wheel", onWheel, { passive: false });
-    window.addEventListener("touchstart", onTouchStart, { passive: true });
-    window.addEventListener("touchmove", onTouchMove, { passive: false });
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("scroll", onScroll, { passive: true });
     const onErr = () => {
       if (dead) return;
       // a newer codec that claimed support but fails to decode: fall back to H.264 once
@@ -308,12 +296,7 @@ export default function HeroSequence() {
       if (dead) return;
       if (isFinite(fwd.duration)) D = fwd.duration;
       layout();
-      // the visitor may have scrolled past the hero before it loaded: start on the end card
-      if (window.scrollY > st.clientHeight * 0.5) {
-        await seek(fwd, stops[LAST]);
-        pos = LAST;
-        setIdx(LAST);
-      } else {
+      {
         // open on the intro's resting frame: the poster shows the same frame, so the switch is invisible
         await seek(fwd, stops[0]);
         if (dead) return;
@@ -333,8 +316,10 @@ export default function HeroSequence() {
       }
       st.classList.add("ready"); // the film now shows the poster's frame: drop the poster (letterbox bands take the frame's colour)
       sample();
-      rev.src = `/hero/hero-${res}-rev${codec}.mp4?v=${V}`;
-      rev.load();
+      onProgress();
+      // starts only while the hero is in view (see the observer): a visitor who scrolled on before the
+      // film loaded sees it from the start when they come back
+      scheduleNext();
     })();
 
     return () => {
@@ -342,13 +327,10 @@ export default function HeroSequence() {
       api.current = null;
       ro.disconnect();
       cancelAnimationFrame(sampler);
-      clearTimeout(quietTimer);
-      window.removeEventListener("wheel", onWheel);
-      window.removeEventListener("touchstart", onTouchStart);
-      window.removeEventListener("touchmove", onTouchMove);
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("scroll", onScroll);
+      clearTimeout(autoTimer);
+      io.disconnect();
       fwd.removeEventListener("error", onErr);
+      fwd.removeEventListener("progress", onProgress);
       fwd.pause();
       rev.pause();
     };
@@ -357,10 +339,7 @@ export default function HeroSequence() {
   const skip = useCallback(() => {
     document.getElementById("sec-intro")?.scrollIntoView({ behavior: "smooth" });
   }, []);
-  const next = useCallback(() => {
-    if (idx >= LAST) skip();
-    else api.current?.step(1);
-  }, [idx, skip]);
+
 
   if (reduced || failed) {
     return (
@@ -381,7 +360,7 @@ export default function HeroSequence() {
           <img className="hero-poster" src={`/hero/poster-first.jpg?v=${V}`} alt="" fetchPriority="high" />
         </picture>
         <video ref={fwdRef} muted playsInline preload="auto" disableRemotePlayback aria-hidden tabIndex={-1} />
-        <video ref={revRef} muted playsInline preload="auto" disableRemotePlayback aria-hidden tabIndex={-1} />
+        <video ref={revRef} muted playsInline preload="none" disableRemotePlayback aria-hidden tabIndex={-1} />
         {mobile &&
           CAPS.map(
             (c, i) =>
@@ -400,8 +379,8 @@ export default function HeroSequence() {
           </div>
         )}
         <div className={`hero-ui${idx < 0 ? " wait" : ""}`}>
-          <button type="button" className="hero-hint" onClick={next} disabled={busy}>
-            <span>{idx >= LAST ? "გაიგეთ მეტი" : "ჩვენი სისტემების შესახებ"}</span>
+          <button type="button" className="hero-hint" onClick={skip}>
+            <span>ჩვენი სისტემების შესახებ</span>
             <i aria-hidden />
           </button>
           <ol className="hero-steps" aria-label="ანიმაციის ეტაპები">
@@ -418,9 +397,6 @@ export default function HeroSequence() {
               </li>
             ))}
           </ol>
-          <button type="button" className="hero-skip" onClick={skip}>
-            გამოტოვება
-          </button>
         </div>
       </div>
     </section>
