@@ -46,14 +46,14 @@ type Vid = HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => 
 
 /**
  * Hero film, played system by system on its own: it rests on each system for a moment (HOLD), then
- * plays on, and stops on the end card. It never holds the page's scroll. The dots jump to a system
- * (backwards via a reversed copy of the film), and the film carries on from there. Portrait screens (phones) play their own 1080×2160 cut of
+ * plays on, and stops on the end card. Until then the page waits: scrolling down makes the film go
+ * on faster instead of moving the page. The dots cut straight to a system; the film carries on
+ * from there. Portrait screens (phones) play their own 1080×2160 cut of
  * the film, with the system captions set as text.
  */
 export default function HeroSequence() {
   const stage = useRef<HTMLDivElement>(null);
   const fwdRef = useRef<HTMLVideoElement>(null);
-  const revRef = useRef<HTMLVideoElement>(null);
   const [reduced, setReduced] = useState(false);
   const [failed, setFailed] = useState(false);
   const [idx, setIdx] = useState(-1);
@@ -71,11 +71,12 @@ export default function HeroSequence() {
 
   useEffect(() => {
     if (reduced || failed) return;
-    const st = stage.current!, fwd = fwdRef.current as Vid, rev = revRef.current as Vid;
+    const st = stage.current!, vid = fwdRef.current as Vid;
     let dead = false;
     let pos = -1; // index of the resting point we are at (or heading to)
     let moving = false;
-    let active: Vid = fwd;
+    let token = 0; // bumped to cancel a move in progress (a dot was clicked)
+    let fast = false; // the visitor scrolled: shorter rests, quicker moves, then the page is theirs
     let D = 24;
 
     // pick the film: the portrait cut on phones, otherwise by the pixels the frame covers
@@ -97,20 +98,20 @@ export default function HeroSequence() {
     function layout() {
       const w = st.clientWidth, h = st.clientHeight;
       if (portrait) {
-        for (const v of [fwd, rev]) Object.assign(v.style, { width: "100%", height: "100%", left: "0px", top: "0px", objectFit: "cover" });
+        Object.assign(vid.style, { width: "100%", height: "100%", left: "0px", top: "0px", objectFit: "cover" });
         return;
       }
       const iw = 1600, ih = 900, safe = 40;
       const s = Math.min(Math.max(w / iw, h / ih), w / (iw - 2 * safe));
       const dw = iw * s, dh = ih * s, dx = (w - dw) / 2, dy = (h - dh) / 2;
-      for (const v of [fwd, rev]) Object.assign(v.style, { width: `${dw}px`, height: `${dh}px`, left: `${dx}px`, top: `${dy}px` });
+      Object.assign(vid.style, { width: `${dw}px`, height: `${dh}px`, left: `${dx}px`, top: `${dy}px` });
       letterbox = dy > 0.5;
       sample();
     }
     function sample() {
-      if (!letterbox || active.readyState < 2) return;
+      if (!letterbox || vid.readyState < 2) return;
       try {
-        pctx.drawImage(active, 0, 0, active.videoWidth, 2, 0, 0, 8, 1);
+        pctx.drawImage(vid, 0, 0, vid.videoWidth, 2, 0, 0, 8, 1);
         const d = pctx.getImageData(4, 0, 1, 1).data;
         st.style.setProperty("--band", `rgb(${d[0]},${d[1]},${d[2]})`);
       } catch {
@@ -132,116 +133,97 @@ export default function HeroSequence() {
       sample();
     };
 
-    const show = (v: Vid) => {
-      active = v;
-      fwd.style.visibility = v === fwd ? "visible" : "hidden";
-      rev.style.visibility = v === rev ? "visible" : "hidden";
-    };
-    const ready = (v: Vid) =>
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const ready = () =>
       new Promise<void>((resolve) => {
-        if (v.readyState >= 2) return resolve();
-        v.addEventListener("loadeddata", () => resolve(), { once: true });
+        if (vid.readyState >= 2) return resolve();
+        vid.addEventListener("loadeddata", () => resolve(), { once: true });
       });
-    const seek = (v: Vid, t: number) =>
+    const seek = (t: number) =>
       new Promise<void>((resolve) => {
-        if (Math.abs(v.currentTime - t) < 0.01) return resolve();
-        v.addEventListener("seeked", () => resolve(), { once: true });
-        v.currentTime = t;
+        if (Math.abs(vid.currentTime - t) < 0.01) return resolve();
+        vid.addEventListener("seeked", () => resolve(), { once: true });
+        vid.currentTime = t;
       });
-    /** play v from where it is until time `to`, then pause. Frame-accurate via requestVideoFrameCallback
-     *  where it runs; timeupdate and a timer back it up (both keep working in background tabs). */
-    const playTo = (v: Vid, to: number, rate: number) =>
+    /** play from where it is until time `to`, then pause. Frame-accurate via requestVideoFrameCallback
+     *  where it runs; timeupdate and a timer back it up. Ends early (false) when `token` changes. */
+    const playTo = (to: number, rate: number) =>
       new Promise<boolean>((resolve) => {
+        const my = token;
         let done = false, timer = 0;
         const half = (0.5 / 30) * rate;
         const finish = (ok: boolean) => {
           if (done) return;
           done = true;
-          v.pause();
+          vid.pause();
           clearTimeout(timer);
-          v.removeEventListener("timeupdate", check);
-          v.removeEventListener("ended", check);
+          vid.removeEventListener("timeupdate", check);
+          vid.removeEventListener("ended", check);
           resolve(ok);
         };
         function check() {
           if (done) return;
-          if (dead) return finish(false);
-          if (v.currentTime >= to - half || v.ended) return finish(true);
-          if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(check);
+          if (dead || my !== token) return finish(false);
+          if (vid.currentTime >= to - half || vid.ended) return finish(true);
+          if (vid.requestVideoFrameCallback) vid.requestVideoFrameCallback(check);
           clearTimeout(timer);
-          timer = window.setTimeout(check, Math.max(16, ((to - v.currentTime) / rate) * 1000 - 8));
+          timer = window.setTimeout(check, Math.max(16, ((to - vid.currentTime) / rate) * 1000 - 8));
         }
-        v.addEventListener("timeupdate", check);
-        v.addEventListener("ended", check);
-        v.playbackRate = rate;
-        v.play().then(check, () => finish(false));
+        vid.addEventListener("timeupdate", check);
+        vid.addEventListener("ended", check);
+        vid.playbackRate = rate;
+        vid.play().then(check, () => finish(false));
       });
 
-    async function goTo(target: number) {
-      target = Math.max(0, Math.min(LAST, target));
-      if (moving || pos < 0 || target === pos) return;
+    let releaseUntil = 0;
+    /** play on to the next resting point */
+    async function advance() {
+      if (moving || pos < 0 || pos >= LAST) return;
       moving = true;
       setBusy(true);
-      const from = pos;
+      const target = pos + 1;
       pos = target;
       setIdx(target);
-      const rate = RATE * Math.min(3, Math.max(1, Math.abs(target - Math.max(0, from))));
       startSampler();
-      let ok = true;
-      if (target > from) {
-        if (active === rev) {
-          await seek(fwd, D - rev.currentTime);
-          show(fwd);
-        }
-        ok = await playTo(fwd, stops[target], rate);
-      } else {
-        const t = D - fwd.currentTime;
-        loadRev();
-        if (rev.readyState >= 2 || (await Promise.race([ready(rev).then(() => true), new Promise((r) => setTimeout(() => r(false), 1500))]))) {
-          if (active === fwd) {
-            await seek(rev, t);
-            show(rev);
-          }
-          ok = await playTo(rev, D - stops[target], rate);
-        } else {
-          // reversed film not loaded yet (slow connection): jump back instead
-          await seek(fwd, stops[target]);
-        }
-      }
+      const ok = await playTo(stops[target], fast ? RATE * 1.6 : RATE);
       stopSampler();
-      if (!ok && !dead && fwd.error) setFailed(true);
+      if (!ok && !dead && vid.error) setFailed(true);
       moving = false;
       setBusy(false);
+      // reached the end card: a scroll still under way (trackpad momentum) must not carry past it
+      if (pos >= LAST) releaseUntil = performance.now() + 500;
+    }
+    /** a dot: cut to that system straight away (a short fade), whatever the film is doing */
+    async function jumpTo(i: number) {
+      if (pos < 0 || dead) return;
+      token++;
+      clearTimeout(autoTimer);
+      pos = i;
+      setIdx(i);
+      st.classList.add("cut");
+      await sleep(160);
+      while (moving) await sleep(16); // the cancelled move unwinds
+      await seek(stops[i]);
+      sample();
+      st.classList.remove("cut");
+      scheduleNext();
     }
 
     // ── autoplay: the film moves on by itself, resting a moment on each system so its labels can be
-    // read, and stops on the end card. The page scrolls normally the whole time; the film pauses
-    // while the hero is out of view and carries on when it comes back.
-    // the reversed film (only needed for the dots, going back) loads after the main film, so it
-    // never takes bandwidth from it
-    let revLoaded = false;
-    function loadRev() {
-      if (revLoaded || dead || pos < 0) return;
-      revLoaded = true;
-      rev.src = `/hero/hero-${res}-rev${codec}.mp4?v=${V}`;
-      rev.load();
-    }
+    // read, and stops on the end card. It pauses while the hero is out of view.
     /** is the film downloaded from where it is up to time t? */
     function bufferedTo(t: number) {
-      const b = fwd.buffered, now = fwd.currentTime;
+      const b = vid.buffered, now = vid.currentTime;
       for (let i = 0; i < b.length; i++) if (b.start(i) <= now + 0.1 && b.end(i) >= Math.min(t, D - 0.1)) return true;
       return false;
     }
-    const onProgress = () => bufferedTo(D) && loadRev();
-    fwd.addEventListener("progress", onProgress);
-
     let autoTimer = 0, visible = true, waited = 0;
-    function scheduleNext(delay = HOLD[pos] ?? 2600) {
+    function scheduleNext(delay = fast ? 700 : (HOLD[pos] ?? 2600)) {
       clearTimeout(autoTimer);
       if (dead || pos < 0 || pos >= LAST || !visible) return;
       autoTimer = window.setTimeout(async () => {
         if (dead || !visible) return;
-        if (moving) return scheduleNext(300);
+        if (moving) return scheduleNext(200);
         // on a slow connection, wait until the next part has loaded so the film never freezes mid-way
         // (give up waiting after ~8 s: some browsers stop buffering ahead of a paused video)
         if (!bufferedTo(stops[pos + 1] + 0.3) && waited < 8000) {
@@ -249,16 +231,11 @@ export default function HeroSequence() {
           return scheduleNext(300);
         }
         waited = 0;
-        await goTo(pos + 1);
+        await advance();
         scheduleNext();
       }, delay);
     }
-    const jump = async (i: number) => {
-      clearTimeout(autoTimer);
-      await goTo(i);
-      scheduleNext();
-    };
-    api.current = { goTo: jump, step: (d: number) => jump((pos < 0 ? 0 : pos) + d) };
+    api.current = { goTo: jumpTo, step: (d: number) => jumpTo(Math.max(0, Math.min(LAST, pos + d))) };
     const io = new IntersectionObserver(
       ([e]) => {
         visible = e.intersectionRatio > 0.35;
@@ -269,54 +246,87 @@ export default function HeroSequence() {
     );
     io.observe(st);
 
+    // ── the page waits for the film: while the hero is at the top and the film has not reached the
+    // end card, scrolling down does not move the page; it makes the film go on faster instead. After
+    // the end card the page scrolls as usual. ("გამოტოვება" skips straight down.)
+    const engaged = () => window.scrollY < 4 && pos >= 0 && visible;
+    function downIntent(e: Event) {
+      const now = performance.now();
+      if (pos >= LAST && !moving) {
+        if (now < releaseUntil) {
+          releaseUntil = now + 250;
+          e.preventDefault();
+        }
+        return;
+      }
+      e.preventDefault();
+      if (!fast) {
+        fast = true;
+        if (!moving) scheduleNext(120);
+      }
+    }
+    function onWheel(e: WheelEvent) {
+      if (engaged() && !e.ctrlKey && e.deltaY > 0) downIntent(e);
+    }
+    let y0 = 0;
+    const onTouchStart = (e: TouchEvent) => (y0 = e.touches[0].clientY);
+    function onTouchMove(e: TouchEvent) {
+      if (engaged() && y0 - e.touches[0].clientY > 6) downIntent(e);
+    }
+    function onKey(e: KeyboardEvent) {
+      if (!engaged() || e.altKey || e.ctrlKey || e.metaKey) return;
+      if ((e.target as HTMLElement).closest("input,textarea,select,button,a,[contenteditable]")) return;
+      if (["ArrowDown", "PageDown"].includes(e.key) || (e.key === " " && !e.shiftKey)) downIntent(e);
+    }
+    window.addEventListener("wheel", onWheel, { passive: false });
+    window.addEventListener("touchstart", onTouchStart, { passive: true });
+    window.addEventListener("touchmove", onTouchMove, { passive: false });
+    window.addEventListener("keydown", onKey);
+
     const ro = new ResizeObserver(layout);
     ro.observe(st);
     layout();
-    show(fwd);
     const onErr = () => {
       if (dead) return;
       // a newer codec that claimed support but fails to decode: fall back to H.264 once
       if (codec && pos < 0) {
         codec = "";
-        fwd.src = `/hero/hero-${res}.mp4?v=${V}`;
-        fwd.load();
+        vid.src = `/hero/hero-${res}.mp4?v=${V}`;
+        vid.load();
         return;
       }
-      console.warn("[hero] video error", fwd.error);
+      console.warn("[hero] video error", vid.error);
       setFailed(true);
     };
-    fwd.addEventListener("error", onErr);
+    vid.addEventListener("error", onErr);
 
     (async () => {
       if (res !== "720") codec = await pickCodec(portrait ? 1080 : 2560, portrait ? 2160 : 1440);
       if (dead) return;
-      fwd.src = `/hero/hero-${res}${codec}.mp4?v=${V}`;
-      fwd.load();
-      await ready(fwd);
+      vid.src = `/hero/hero-${res}${codec}.mp4?v=${V}`;
+      vid.load();
+      await ready();
       if (dead) return;
-      if (isFinite(fwd.duration)) D = fwd.duration;
+      if (isFinite(vid.duration)) D = vid.duration;
       layout();
-      {
-        // open on the intro's resting frame: the poster shows the same frame, so the switch is invisible
-        await seek(fwd, stops[0]);
-        if (dead) return;
-        // autoplay check (refused e.g. in low-power mode): fall back to the static picture
-        const ok = await fwd.play().then(
-          () => (fwd.pause(), true),
-          () => false,
-        );
-        if (dead) return;
-        if (!ok) {
-          setFailed(true);
-          return;
-        }
-        if (Math.abs(fwd.currentTime - stops[0]) > 0.05) await seek(fwd, stops[0]);
-        pos = 0;
-        setIdx(0);
+      // open on the intro's resting frame: the poster shows the same frame, so the switch is invisible
+      await seek(stops[0]);
+      if (dead) return;
+      // autoplay check (refused e.g. in low-power mode): fall back to the static picture
+      const ok = await vid.play().then(
+        () => (vid.pause(), true),
+        () => false,
+      );
+      if (dead) return;
+      if (!ok) {
+        setFailed(true);
+        return;
       }
-      st.classList.add("ready"); // the film now shows the poster's frame: drop the poster (letterbox bands take the frame's colour)
+      if (Math.abs(vid.currentTime - stops[0]) > 0.05) await seek(stops[0]);
+      pos = 0;
+      setIdx(0);
+      st.classList.add("ready"); // the film now shows the poster's frame: drop the poster
       sample();
-      onProgress();
       // starts only while the hero is in view (see the observer): a visitor who scrolled on before the
       // film loaded sees it from the start when they come back
       scheduleNext();
@@ -324,15 +334,18 @@ export default function HeroSequence() {
 
     return () => {
       dead = true;
+      token++;
       api.current = null;
       ro.disconnect();
+      io.disconnect();
       cancelAnimationFrame(sampler);
       clearTimeout(autoTimer);
-      io.disconnect();
-      fwd.removeEventListener("error", onErr);
-      fwd.removeEventListener("progress", onProgress);
-      fwd.pause();
-      rev.pause();
+      window.removeEventListener("wheel", onWheel);
+      window.removeEventListener("touchstart", onTouchStart);
+      window.removeEventListener("touchmove", onTouchMove);
+      window.removeEventListener("keydown", onKey);
+      vid.removeEventListener("error", onErr);
+      vid.pause();
     };
   }, [reduced, failed]);
 
@@ -360,7 +373,6 @@ export default function HeroSequence() {
           <img className="hero-poster" src={`/hero/poster-first.jpg?v=${V}`} alt="" fetchPriority="high" />
         </picture>
         <video ref={fwdRef} muted playsInline preload="auto" disableRemotePlayback aria-hidden tabIndex={-1} />
-        <video ref={revRef} muted playsInline preload="none" disableRemotePlayback aria-hidden tabIndex={-1} />
         {mobile &&
           CAPS.map(
             (c, i) =>
@@ -392,11 +404,13 @@ export default function HeroSequence() {
                   aria-current={i === idx ? "step" : undefined}
                   className={i <= idx ? "on" : undefined}
                   onClick={() => api.current?.goTo(i)}
-                  disabled={busy}
                 />
               </li>
             ))}
           </ol>
+          <button type="button" className="hero-skip" onClick={skip}>
+            გამოტოვება
+          </button>
         </div>
       </div>
     </section>
