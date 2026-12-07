@@ -246,21 +246,32 @@ export default function HeroSequence() {
       if (moving || pos < 0 || pos >= LAST) return;
       moving = true;
       setBusy(true);
-      const target = pos + 1;
-      pos = target;
-      setIdx(target);
       startSampler();
       stopSweep();
       // the speed is set once, never changed mid-move
       if (vid.playbackRate !== STEP_RATE) vid.playbackRate = STEP_RATE;
-      {
-        // phones: during the move, glide to where this step's sweep starts (mid-way when steps follow on)
-        const [a, b] = panOf(target);
-        const moveMs = (Math.max(0.2, stops[target] - vid.currentTime) / vid.playbackRate) * 1000;
-        setPan(queued > 0 ? (a + b) / 2 : a, moveMs);
+      let target = pos, ok = true;
+      // more steps asked for: the film runs on through each resting point without stopping, all in
+      // this one loop, so it never plays on with nothing watching it
+      for (;;) {
+        target = pos + 1;
+        pos = target;
+        setIdx(target);
+        {
+          // phones: during the move, glide to where this step's sweep starts (mid-way when steps follow on)
+          const [a, b] = panOf(target);
+          const moveMs = (Math.max(0.2, stops[target] - vid.currentTime) / vid.playbackRate) * 1000;
+          setPan(queued > 0 ? (a + b) / 2 : a, moveMs);
+        }
+        const t = target;
+        ok = await playTo(stops[t], () => t < LAST && queued > 0 && visible && !dead);
+        if (ok && !vid.paused && t < LAST && queued > 0) {
+          queued--;
+          continue;
+        }
+        break;
       }
-      // more steps asked for: the film runs on through this resting point without stopping
-      const ok = await playTo(stops[target], () => target < LAST && queued > 0);
+      if (!vid.paused) vid.pause();
       stopSampler();
       if (!ok && !dead && vid.error) setFailed(true);
       else if (!ok && stalled && !dead) {
